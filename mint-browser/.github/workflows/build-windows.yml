@@ -1,0 +1,174 @@
+name: Build MINT Browser for Windows 11
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Rust and extension checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Rust tests
+        run: cargo test --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Validate extension JSON and icon assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m json.tool extension/manifest.json > /dev/null
+          python3 -m json.tool theme-mint/manifest.json > /dev/null
+          test -s assets/mint-browser.ico
+          test -s assets/mint-browser-icon-512.png
+          for size in 16 32 48 128; do test -s "extension/icons/mint-${size}.png"; done
+          python3 - <<'PYCODE'
+          import json, pathlib, struct
+          manifest = json.loads(pathlib.Path('extension/manifest.json').read_text(encoding='utf-8'))
+          for size, path in manifest['icons'].items():
+              assert pathlib.Path('extension', path).is_file(), f'missing {size}px extension icon: {path}'
+          ico = pathlib.Path('assets/mint-browser.ico').read_bytes()
+          reserved, kind, count = struct.unpack_from('<HHH', ico)
+          assert reserved == 0 and kind == 1 and count >= 5, 'invalid Windows ICO header'
+          PYCODE
+
+      - name: Validate extension JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            node --check "$file"
+          done < <(find extension -maxdepth 1 -type f -name '*.js' -print0)
+
+  build-adblocker:
+    name: Build uBlock Origin Lite (official MV3)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout MINT
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js for upstream build
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build uBlock Origin Lite and include GPL source
+        run: ./scripts/build-ubol.sh
+
+      - name: Upload built blocker package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINT-uBOL-Lite
+          path: .cache/ubol-package
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows-installer:
+    name: Windows 11 x64 installer
+    needs: [checks, build-adblocker]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built-in ad blocker
+        uses: actions/download-artifact@v4
+        with:
+          name: MINT-uBOL-Lite
+          path: .cache/ubol-package
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve current Chrome for Testing Stable version
+        id: chrome
+        shell: pwsh
+        run: |
+          $metadataUrl = 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
+          $metadata = Invoke-RestMethod -Uri $metadataUrl -TimeoutSec 60
+          $version = [string]$metadata.channels.Stable.version
+          if ([string]::IsNullOrWhiteSpace($version)) { throw 'Не удалось определить версию Chrome for Testing Stable.' }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Chrome for Testing Stable: $version"
+
+      - name: Cache Chrome for Testing archive
+        uses: actions/cache@v4
+        with:
+          path: .cache/chrome-win64-${{ steps.chrome.outputs.version }}.zip
+          key: cft-chrome-win64-${{ steps.chrome.outputs.version }}
+
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Parse PowerShell build and migration scripts
+        shell: pwsh
+        run: |
+          $scriptPaths = @('.\scripts\migrate-chrome-profile.ps1', '.\build-windows.ps1', '.\tools\Update-Chromium.ps1')
+          foreach ($scriptPath in $scriptPaths) {
+            $parseTokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$parseTokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell script has syntax errors: $scriptPath"
+            }
+          }
+
+      - name: Build and verify Windows installer
+        shell: pwsh
+        run: .\build-windows.ps1
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = 'dist/MINTBrowser-Setup-x64.exe'
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  MINTBrowser-Setup-x64.exe" | Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
+          Write-Host "SHA256: $hash"
+
+      - name: Upload single-file installer
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINTBrowser-Windows-11-x64-Setup
+          path: |
+            dist/MINTBrowser-Setup-x64.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

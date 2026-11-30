@@ -1,0 +1,90 @@
+{
+  "manifest_version": 3,
+  "name": "MINT Browser — Deep Mint Theme",
+  "version": "1.4.0",
+  "description": "Тёмная тема MINT Browser с мятным акцентом.",
+  "theme": {
+    "colors": {
+      "frame": [
+        16,
+        25,
+        22
+      ],
+      "frame_inactive": [
+        19,
+        27,
+        24
+      ],
+      "frame_incognito": [
+        21,
+        28,
+        27
+      ],
+      "frame_incognito_inactive": [
+        24,
+        30,
+        29
+      ],
+      "toolbar": [
+        25,
+        36,
+        31
+      ],
+      "tab_text": [
+        238,
+        247,
+        242
+      ],
+      "tab_background_text": [
+        155,
+        176,
+        165
+      ],
+      "bookmark_text": [
+        205,
+        223,
+        213
+      ],
+      "ntp_background": [
+        16,
+        23,
+        21
+      ],
+      "ntp_text": [
+        238,
+        247,
+        242
+      ],
+      "ntp_link": [
+        85,
+        214,
+        165
+      ],
+      "button_background": [
+        85,
+        214,
+        165
+      ]
+    },
+    "tints": {
+      "buttons": [
+        0.42,
+        0.18,
+        0.78
+      ],
+      "frame": [
+        0.38,
+        0.12,
+        0.22
+      ],
+      "background_tab": [
+        0.36,
+        0.12,
+        0.24
+      ]
+    },
+    "properties": {
+      "ntp_logo_alternate": 1
+    }
+  }
+}

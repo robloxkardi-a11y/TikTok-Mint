@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "MINT Browser: checks",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-lc",
+        "set -euo pipefail; cargo fmt --all -- --check; cargo test --all-targets; cargo clippy --all-targets -- -D warnings; python3 -m json.tool extension/manifest.json > /dev/null; python3 -m json.tool theme-mint/manifest.json > /dev/null; bash -n scripts/build-ubol.sh; bash -n scripts/build-windows-from-codespaces.sh; test -s assets/mint-browser.ico; for file in extension/*.js; do node --check \"$file\"; done"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "MINT Browser: Build ad blocker (uBOL)",
+      "type": "shell",
+      "command": "./scripts/build-ubol.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "MINT Browser: Build Windows installer",
+      "type": "shell",
+      "command": "./scripts/build-windows-from-codespaces.sh",
+      "dependsOn": "MINT Browser: checks",
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}

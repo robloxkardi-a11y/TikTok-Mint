@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Перевод — MINT Translate</title>
+  <link rel="stylesheet" href="translator.css">
+</head>
+<body>
+  <main class="page">
+    <header>
+      <h1>MINT Translate</h1>
+      <a href="options.html">Настройки API</a>
+    </header>
+    <section>
+      <h2>Исходный текст</h2>
+      <pre id="source" class="text">Загружаю…</pre>
+    </section>
+    <section>
+      <h2>Перевод</h2>
+      <pre id="result" class="text">Подготовка перевода…</pre>
+      <div class="actions">
+        <button id="copy" type="button" disabled>Копировать перевод</button>
+        <span id="status" role="status" aria-live="polite"></span>
+      </div>
+    </section>
+  </main>
+  <script src="translator.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+[package]
+name = "mint-browser"
+version = "1.4.0"
+edition = "2024"
+license = "MIT"
+description = "Rust launcher and profile manager for a full Chromium browser"
+
+[[bin]]
+name = "mint-browser"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

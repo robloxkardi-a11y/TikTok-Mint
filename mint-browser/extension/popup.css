@@ -1,0 +1,21 @@
+:root { color-scheme: dark; font-family: "Segoe UI", system-ui, sans-serif; background: #17211c; color: #eef7f2; }
+* { box-sizing: border-box; }
+body { width: 300px; margin: 0; }
+main { padding: 16px; }
+header { display: flex; align-items: center; justify-content: space-between; font-size: 15px; }
+header strong { display: inline-flex; align-items: center; gap: 9px; letter-spacing: .5px; }
+.brand-dot { width: 9px; height: 9px; border-radius: 50%; background: #55d6a5; box-shadow: 0 0 12px #55d6a566; }
+header a { color: #b6c0d0; text-decoration: none; font-size: 18px; }
+p { color: #b6bfce; font-size: 12px; line-height: 1.5; }
+button { width: 100%; margin-top: 7px; padding: 11px 14px; border: 0; border-radius: 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.primary { color: #102018; background: #55d6a5; }
+.secondary { color: #e5eee9; background: #2a3931; }
+button:disabled { opacity: .5; cursor: wait; }
+.migration { display: block; margin-top: 16px; color: #8de0bc; text-decoration: none; font-size: 12px; }
+.migration:hover { color: #c2f4dc; }
+.note { margin-bottom: 0; color: #8d97a7; font-size: 11px; }
+
+.shield-card { margin-top: 13px; padding: 12px; border: 1px solid #335747; border-radius: 12px; background: #13251c; display: grid; gap: 7px; }
+.shield-card strong { color: #8de0bc; font-size: 12px; }
+.shield-card span { color: #b6c0d0; font-size: 11px; line-height: 1.45; }
+.shield-card button { margin-top: 2px; }

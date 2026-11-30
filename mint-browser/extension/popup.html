@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MINT Tools</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header>
+      <strong><span class="brand-dot"></span>MINT Tools</strong>
+      <a href="options.html" target="_blank" title="Настройки" aria-label="Настройки">⚙</a>
+    </header>
+    <p id="status">Управляй вкладкой или открой инструменты MINT.</p>
+    <button id="pin" class="primary" type="button">Закрепить вкладку</button>
+    <button id="translate" class="secondary" type="button">Перевести выделение</button>
+    <section class="shield-card" aria-label="Блокировка рекламы">
+      <strong>🛡 MINT Shield</strong>
+      <span>uBlock Origin Lite встроен и блокирует рекламу и трекеры.</span>
+      <button id="manage-blocker" class="secondary" type="button">Управление блокировщиком</button>
+    </section>
+    <a class="migration" href="migration.html" target="_blank">Перенос данных из Chrome →</a>
+    <p class="note">Закреплённые вкладки не закрываются при команде «Закрыть другие вкладки» и остаются слева.</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

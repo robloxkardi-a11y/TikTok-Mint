@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "MINT Browser Tools",
+  "version": "1.4.0",
+  "description": "MINT Browser Tools: минималистичная новая вкладка, перевод, закрепление вкладок, перенос Chrome и интеграция uBlock Origin Lite.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "contextMenus"
+  ],
+  "optional_permissions": [
+    "tabs",
+    "bookmarks",
+    "tabGroups"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MINT Tools — закрепление, перевод и перенос",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/mint-16.png",
+      "32": "icons/mint-32.png"
+    }
+  },
+  "options_page": "options.html",
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "icons": {
+    "16": "icons/mint-16.png",
+    "32": "icons/mint-32.png",
+    "48": "icons/mint-48.png",
+    "128": "icons/mint-128.png"
+  }
+}

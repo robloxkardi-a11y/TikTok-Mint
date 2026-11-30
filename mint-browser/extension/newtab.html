@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101917">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/mint-32.png">
+  <title>Новая вкладка — MINT Browser</title>
+  <link rel="stylesheet" href="newtab.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="chrome://newtab" aria-label="MINT Browser">
+      <span class="mint-mark" aria-hidden="true"><i></i><i></i></span>
+      <span>MINT</span>
+    </a>
+    <nav class="top-actions" aria-label="Инструменты браузера">
+      <a href="migration.html">Перенос из Chrome</a>
+      <a href="options.html">Настройки</a>
+    </nav>
+  </header>
+
+  <main class="home">
+    <div class="hero-mark" aria-hidden="true">
+      <span class="leaf leaf-a"></span>
+      <span class="leaf leaf-b"></span>
+      <span class="leaf leaf-c"></span>
+    </div>
+    <p class="eyebrow">ПРОСТО. БЫСТРО. СПОКОЙНО.</p>
+    <h1>MINT<span>.</span></h1>
+    <p class="subtitle">Только то, что нужно для работы в интернете.</p>
+
+    <form class="search" action="https://duckduckgo.com/" method="get">
+      <label class="visually-hidden" for="q">Поиск в интернете</label>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>
+      <input id="q" name="q" type="search" placeholder="Поиск или адрес сайта" autocomplete="off" autofocus>
+      <button type="submit" aria-label="Искать">↵</button>
+    </form>
+
+    <section class="shortcuts" aria-label="Быстрые ссылки">
+      <a class="shortcut" href="chrome://bookmarks"><span class="shortcut-icon">◇</span><span>Закладки</span></a>
+      <a class="shortcut" href="chrome://history"><span class="shortcut-icon">◷</span><span>История</span></a>
+      <a class="shortcut" href="chrome://downloads"><span class="shortcut-icon">↓</span><span>Загрузки</span></a>
+      <a class="shortcut" href="chrome://extensions"><span class="shortcut-icon">⊞</span><span>Расширения</span></a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Без новостей, ленты и рекомендаций.</span>
+    <span class="version">MINT Browser · 1.4.0</span>
+  </footer>
+  <script src="newtab.js"></script>
+</body>
+</html>

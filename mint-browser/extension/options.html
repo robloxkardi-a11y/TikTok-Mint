@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки — MINT Browser</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="page-head">
+      <a class="brand" href="newtab.html"><span class="brand-dot"></span>MINT Browser</a>
+      <span class="version">Настройки · 1.4.0</span>
+    </header>
+
+    <section class="card">
+      <h1>Внешний вид</h1>
+      <p class="intro">Настрой акцент новой вкладки. Цвет рамки окна по умолчанию остаётся мятным — для него используется тема MINT.</p>
+      <form id="appearance">
+        <label for="accent">Акцентный цвет</label>
+        <div class="color-row">
+          <input id="accent" type="color" value="#55d6a5" aria-label="Акцентный цвет">
+          <div class="swatches" aria-label="Быстрые цвета">
+            <button type="button" class="swatch" data-color="#55d6a5" title="Mint" aria-label="Mint"></button>
+            <button type="button" class="swatch" data-color="#69a7ff" title="Blue" aria-label="Blue"></button>
+            <button type="button" class="swatch" data-color="#b28cff" title="Violet" aria-label="Violet"></button>
+            <button type="button" class="swatch" data-color="#ffb36b" title="Orange" aria-label="Orange"></button>
+            <button type="button" class="swatch" data-color="#ff7f9e" title="Rose" aria-label="Rose"></button>
+          </div>
+        </div>
+        <div class="preview" id="accentPreview"><span></span><strong>MINT</strong><small>Предпросмотр акцента</small></div>
+        <button type="submit">Сохранить цвет</button>
+        <div id="appearanceStatus" class="status" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>MINT Shield — блокировка рекламы</h2>
+      <p class="intro">В состав MINT включён uBlock Origin Lite. Он использует встроенный сетевой фильтр Chromium и списки рекламы и трекеров. Фильтрация выполняется средствами браузера и не требует постоянно работающего фонового процесса.</p>
+      <p class="intro">Открой управление расширениями, чтобы закрепить значок блокировщика, открыть его настройки или временно отключить его для диагностики проблем с сайтом.</p>
+      <p><a class="action-link" href="chrome://extensions/" target="_blank" rel="noreferrer">Открыть управление расширениями →</a></p>
+      <p><a class="action-link" href="https://github.com/uBlockOrigin/uBOL-home" target="_blank" rel="noreferrer">Исходный код и лицензия uBlock Origin Lite →</a></p>
+      <div class="status" role="status">Фильтры блокируют большинство сетевой рекламы и трекеров. Абсолютную блокировку любой рекламы гарантировать нельзя.</div>
+    </section>
+
+    <section class="card">
+      <h2>MINT Translate</h2>
+      <p class="intro">Перевод выделенного текста через выбранный API. Для перевода полной страницы используй встроенный переводчик Chromium.</p>
+      <form id="settings">
+        <label for="provider">Провайдер</label>
+        <select id="provider">
+          <option value="openai">OpenAI-совместимый ИИ API</option>
+          <option value="libretranslate">LibreTranslate</option>
+        </select>
+
+        <label for="endpoint">Адрес API</label>
+        <input id="endpoint" type="url" required spellcheck="false" placeholder="https://api.openai.com/v1/chat/completions">
+
+        <label for="model">Модель (для ИИ API)</label>
+        <input id="model" type="text" spellcheck="false" placeholder="model-id из документации провайдера">
+
+        <label for="apiKey">API-ключ (если требуется)</label>
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Ключ хранится локально в профиле">
+
+        <label for="targetLang">Язык перевода</label>
+        <input id="targetLang" type="text" required maxlength="12" value="ru" spellcheck="false" placeholder="ru">
+
+        <button type="submit">Сохранить настройки перевода</button>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+      </form>
+      <aside>
+        <strong>Приватность</strong>
+        <p>Выделенный текст отправляется только на указанный тобой API-сервер после нажатия кнопки перевода. Ключ хранится в локальном профиле MINT. Не отправляй конфиденциальный текст неизвестным API.</p>
+        <p>ИИ-провайдер может тарифицировать запросы. Ключ не включён в MINT — укажи собственный.</p>
+      </aside>
+    </section>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

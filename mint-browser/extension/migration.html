@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Перенос данных — MINT Browser</title>
+  <link rel="stylesheet" href="migration.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <a class="brand" href="newtab.html"><span class="brand-dot"></span>MINT Browser</a>
+      <a class="back" href="newtab.html">← Новая вкладка</a>
+    </header>
+
+    <section class="hero">
+      <div class="icon">↗</div>
+      <p class="eyebrow">ПЕРЕХОД НА MINT</p>
+      <h1>Перенос из Chrome</h1>
+      <p class="lead">Для максимально полного переноса используй клонирование профиля. Оно копирует локальные данные Chrome целиком, не экспортируя пароли и cookies в открытом виде.</p>
+    </section>
+
+    <section class="card">
+      <div class="step"><span>1</span><div><h2>Полный перенос — рекомендуемый способ</h2><p>Закрой все окна Google Chrome и MINT Browser. В меню «Пуск» запусти «Перенос профиля Chrome в MINT» и следуй инструкции. Скрипт создаст резервную копию текущего профиля MINT, скопирует локальный профиль Chrome и выберет последний использовавшийся профиль.</p></div></div>
+      <div class="included"><span>✓</span> Закладки, папки, история и загрузки</div>
+      <div class="included"><span>✓</span> Открытые окна, вкладки, закрепления и группы (если Chrome сохранил сессию)</div>
+      <div class="included"><span>✓</span> Установленные расширения и их настройки</div>
+      <div class="included"><span>✓</span> Сохранённые пароли, cookies и локальные данные сайтов — в исходном зашифрованном виде</div>
+      <div class="included"><span>✓</span> Автозаполнение, настройки браузера и профили Chrome</div>
+      <div class="privacy"><strong>Конфиденциальность:</strong> скрипт копирует файлы только между папками на этом компьютере. Он не расшифровывает, не показывает и не отправляет пароли или cookies. Исходная папка Chrome остаётся нетронутой. Для сохранения доступа к зашифрованным данным MINT запускает тот же установленный Google Chrome Stable.</div>
+      <div class="not-included"><strong>Что всё равно может потребовать повторного входа:</strong> сайты с привязкой сессии к устройству, некоторые passkeys, корпоративные политики, дополнительные проверки безопасности или данные, хранимые только на серверах сайтов. Регистрации и сами аккаунты остаются у соответствующих сайтов — браузер переносит только сохранённые локальные данные.</div>
+    </section>
+
+    <section class="card">
+      <div class="step"><span>2</span><div><h2>Перенос вкладок и закладок через файл</h2><p>Используй этот вариант, если не хочешь клонировать весь профиль. Он экспортирует только вкладки, закрепления, группы и структуру закладок — без паролей и активных сессий.</p></div></div>
+      <p>В Google Chrome загрузи папку MINT Tools через <code>chrome://extensions</code> → Режим разработчика → Загрузить распакованное расширение. Затем нажми кнопку экспорта ниже.</p>
+      <button id="export" class="primary" type="button">Создать файл переноса из этого браузера</button>
+      <div id="exportStatus" class="status" role="status" aria-live="polite"></div>
+      <div class="divider"></div>
+      <p>Открой эту страницу в MINT, выбери JSON-файл, скачанный на первом шаге, и запусти импорт.</p>
+      <label class="file-label" for="importFile">Выбрать файл переноса</label>
+      <input id="importFile" type="file" accept="application/json,.json">
+      <button id="import" class="secondary" type="button" disabled>Импортировать вкладки и закладки</button>
+      <div id="importStatus" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card info-card">
+      <h2>Ограничения и безопасность</h2>
+      <div class="not-included"><strong>Не запускай Chrome или MINT во время клонирования.</strong> Скрипт проверит процессы chrome.exe и остановится, если браузер ещё работает. Он не завершает их принудительно, чтобы не потерять несохранённые данные.</div>
+      <div class="not-included"><strong>Не используй MINT с ключом --bundled после полного переноса.</strong> Для паролей и активных сессий нужен тот же установленный Google Chrome Stable, который создал исходный профиль. MINT по умолчанию выбирает его первым.</div>
+      <div class="privacy"><strong>Не публикуй резервные копии или папку User Data.</strong> В профиле находятся личные данные, cookies и зашифрованные учётные данные. После проверки переноса старую резервную копию MINT можно удалить вручную.</div>
+      <button id="openPasswords" class="link-button" type="button">Открыть менеджер паролей</button>
+    </section>
+    <footer>MINT Browser · локальный перенос без отправки данных на сервер</footer>
+  </main>
+  <script src="migration.js"></script>
+</body>
+</html>
