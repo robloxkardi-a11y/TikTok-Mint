@@ -1,405 +1,1121 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
 
+mod adblock;
+mod dns;
+mod profile;
+
+use std::collections::HashSet;
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const APP_NAME: &str = "MINT Browser";
-const DEFAULT_URL: &str = "chrome://newtab";
-
-#[derive(Debug, Default)]
-struct LaunchOptions {
-    force_system: bool,
-    force_bundled: bool,
-    incognito: bool,
-    target: Option<String>,
-}
-
-fn main() {
-    if let Err(error) = run() {
-        show_error(&error);
-        std::process::exit(1);
-    }
-}
-
-fn run() -> Result<(), String> {
-    if !cfg!(target_os = "windows") {
-        return Err("Эта сборка MINT Browser предназначена для Windows 11 x64.".to_owned());
-    }
-
-    let options = parse_args();
-    if options.force_system && options.force_bundled {
-        return Err("Используй только один параметр: --system или --bundled.".to_owned());
-    }
-
-    let executable = env::current_exe()
-        .map_err(|error| format!("Не удалось определить путь MINTBrowser.exe: {error}"))?;
-    let app_dir = executable
-        .parent()
-        .ok_or_else(|| "Не удалось определить папку MINT Browser.".to_owned())?;
-
-    let app_data_root = local_app_data_dir()?.join(APP_NAME);
-    let user_data_dir = app_data_root.join("User Data");
-    let chrome = if app_data_root.join("full-chrome-profile-cloned.flag").is_file() {
-        if options.force_bundled {
-            return Err("Этот профиль перенесён из Google Chrome и использует его шифрование. Не запускай MINT с --bundled; используй тот же установленный chrome.exe.".to_owned());
-        }
-        resolve_migrated_chrome(&app_data_root)?
-    } else {
-        choose_chrome(app_dir, &options)?
-    };
-    let extension_dir = app_dir.join("extension");
-    let theme_dir = app_dir.join("theme-mint");
-    let blocker_dir = app_dir.join("ubol");
-    let profile_directory = resolve_profile_directory(&user_data_dir)?;
-    prepare_profile(&user_data_dir, &profile_directory)?;
-    let restore_marker = app_data_root.join("restore-last-session.once");
-    let restore_last_session = restore_marker.is_file();
-
-    let mut command = Command::new(&chrome);
-    command
-        .arg(format!("--user-data-dir={}", user_data_dir.display()))
-        .arg(format!("--profile-directory={profile_directory}"))
-        .arg("--no-first-run")
-        .arg("--no-default-browser-check")
-        .arg("--disable-background-mode")
-        .arg("--disable-default-apps")
-        .arg("--disable-domain-reliability")
-        .arg("--disable-features=MediaRouter")
-        .arg("--lang=ru");
-
-    if restore_last_session {
-        command.arg("--restore-last-session");
-    } else {
-        command.arg("--new-window");
-    }
-
-    // Load MINT Tools, the bundled uBlock Origin Lite blocker, and the MINT theme.
-    // Other extensions already in the dedicated profile remain enabled.
-    let mut extension_paths = Vec::new();
-    if extension_dir.join("manifest.json").is_file() {
-        extension_paths.push(extension_dir.display().to_string());
-    }
-    if blocker_dir.join("manifest.json").is_file() {
-        extension_paths.push(blocker_dir.display().to_string());
-    }
-    if theme_dir.join("manifest.json").is_file() {
-        extension_paths.push(theme_dir.display().to_string());
-    }
-    if !extension_paths.is_empty() {
-        command.arg(format!("--load-extension={}", extension_paths.join(",")));
-    }
-
-    if options.incognito {
-        command.arg("--incognito");
-    }
-
-    if let Some(target) = options.target.as_deref() {
-        command.arg(target);
-    } else if !restore_last_session {
-        command.arg(DEFAULT_URL);
-    }
-
-    command
-        .spawn()
-        .map_err(|error| format!("Не удалось запустить Chromium:\n{}\n\n{error}", chrome.display()))?;
-
-    if restore_last_session {
-        // The switch is needed only for the first launch after profile migration.
-        let _ = fs::remove_file(&restore_marker);
-    }
-
-    Ok(())
-}
-
-fn parse_args() -> LaunchOptions {
-    let mut options = LaunchOptions::default();
-
-    for argument in env::args().skip(1) {
-        match argument.as_str() {
-            "--system" => options.force_system = true,
-            "--bundled" => options.force_bundled = true,
-            "--incognito" => options.incognito = true,
-            value if value.starts_with('-') => {}
-            value => options.target = Some(normalize_target(value)),
-        }
-    }
-
-    options
-}
-
-fn normalize_target(value: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        return DEFAULT_URL.to_owned();
-    }
-
-    let lower = value.to_ascii_lowercase();
-    if lower.starts_with("https://")
-        || lower.starts_with("http://")
-        || lower.starts_with("chrome://")
-        || lower.starts_with("chrome-extension://")
-        || lower.starts_with("file://")
-        || lower.starts_with("view-source:")
-    {
-        return value.to_owned();
-    }
-
-    if !value.chars().any(char::is_whitespace) && value.contains('.') {
-        return format!("https://{value}");
-    }
-
-    format!("https://duckduckgo.com/?q={}", percent_encode(value))
-}
-
-fn percent_encode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
-fn choose_chrome(app_dir: &Path, options: &LaunchOptions) -> Result<PathBuf, String> {
-    let bundled = find_bundled_chrome(app_dir);
-    let system = find_system_chrome();
-
-    let selected = if options.force_bundled {
-        bundled
-    } else if options.force_system {
-        system
-    } else {
-        // Prefer an installed stable Chrome so it receives Google's regular
-        // security updates. The packaged Chrome for Testing is the fallback.
-        system.or(bundled)
-    };
-
-    selected.ok_or_else(|| {
-        "Не найден Chrome/Chromium. Переустанови MINT Browser с включённым runtime Chromium."
-            .to_owned()
-    })
-}
-
-fn find_bundled_chrome(app_dir: &Path) -> Option<PathBuf> {
-    let candidates = [
-        app_dir.join("chrome").join("chrome.exe"),
-        app_dir.join("chrome-win64").join("chrome.exe"),
-        app_dir.join("runtime").join("chrome-win64").join("chrome.exe"),
-    ];
-    candidates.into_iter().find(|path| path.is_file())
-}
-
-fn find_system_chrome() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-
-    for variable in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
-        if let Some(base) = env::var_os(variable) {
-            candidates.push(
-                PathBuf::from(base)
-                    .join("Google")
-                    .join("Chrome")
-                    .join("Application")
-                    .join("chrome.exe"),
-            );
-        }
-    }
-
-    candidates.into_iter().find(|path| path.is_file())
-}
-
-fn local_app_data_dir() -> Result<PathBuf, String> {
-    if let Some(path) = env::var_os("LOCALAPPDATA") {
-        return Ok(PathBuf::from(path));
-    }
-
-    if let Some(path) = env::var_os("USERPROFILE") {
-        return Ok(PathBuf::from(path).join("AppData").join("Local"));
-    }
-
-    Err("Windows не вернула путь LOCALAPPDATA или USERPROFILE.".to_owned())
-}
-
-fn resolve_migrated_chrome(app_data_root: &Path) -> Result<PathBuf, String> {
-    let path_file = app_data_root.join("chrome-executable.txt");
-    let path_text = fs::read_to_string(&path_file).map_err(|error| {
-        format!(
-            "Не удалось прочитать путь исходного Chrome {}: {error}",
-            path_file.display()
-        )
-    })?;
-    let chrome_path = PathBuf::from(path_text.trim());
-    if !chrome_path.is_absolute() || !chrome_path.is_file() {
-        return Err(format!(
-            "Для перенесённого профиля нужен исходный Google Chrome Stable по пути: {}. Установи/восстанови ту же установку Chrome; fallback Chromium не будет запускаться, чтобы не потерять доступ к зашифрованным данным.",
-            chrome_path.display()
-        ));
-    }
-    Ok(chrome_path)
-}
-
-fn resolve_profile_directory(user_data_dir: &Path) -> Result<String, String> {
-    let app_data_root = user_data_dir
-        .parent()
-        .ok_or_else(|| "Не удалось определить папку данных MINT Browser.".to_owned())?;
-    let profile_file = app_data_root.join("profile-directory.txt");
-    let profile_is_configured = profile_file.is_file();
-    let profile = if profile_is_configured {
-        fs::read_to_string(&profile_file)
-            .map_err(|error| format!("Не удалось прочитать {}: {error}", profile_file.display()))?
-            .trim()
-            .to_owned()
-    } else {
-        "Default".to_owned()
-    };
-
-    if !is_valid_profile_name(&profile) {
-        return Err(format!(
-            "Недопустимое имя каталога профиля '{}'. Ожидается Default или Profile N.",
-            profile
-        ));
-    }
-
-    let profile_path = user_data_dir.join(&profile);
-    if profile_path.exists() && !profile_path.is_dir() {
-        return Err(format!(
-            "Путь профиля не является папкой: {}",
-            profile_path.display()
-        ));
-    }
-    if profile_is_configured && !profile_path.is_dir() {
-        return Err(format!(
-            "Перенесённый профиль '{}' не найден: {}. Повтори миграцию из Chrome.",
-            profile,
-            profile_path.display()
-        ));
-    }
-
-    Ok(profile)
-}
-
-fn is_valid_profile_name(name: &str) -> bool {
-    name == "Default"
-        || name.strip_prefix("Profile ").is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
-}
-
-fn prepare_profile(user_data_dir: &Path, profile_name: &str) -> Result<(), String> {
-    let default_profile = user_data_dir.join(profile_name);
-    fs::create_dir_all(&default_profile)
-        .map_err(|error| format!("Не удалось создать профиль браузера: {error}"))?;
-
-    // Seed Chromium's native Memory Saver on a fresh profile. Values are from
-    // Chromium's public prefs.h: state 2 = enabled, aggressiveness 2 = aggressive.
-    // Existing profiles are never overwritten, so the user's later choices win.
-    let local_state = user_data_dir.join("Local State");
-    create_file_if_missing(
-        &local_state,
-        br#"{"background_mode":{"enabled":false},"performance_tuning":{"high_efficiency_mode":{"state":2,"aggressiveness":2}}}"#,
-    )?;
-
-    // Translate is enabled and Russian is the initial UI/accept language.
-    let preferences = default_profile.join("Preferences");
-    create_file_if_missing(
-        &preferences,
-        br#"{"intl":{"accept_languages":"ru,ru-RU"},"translate":{"enabled":true}}"#,
-    )?;
-
-    Ok(())
-}
-
-fn create_file_if_missing(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Некорректный путь: {}", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("Не удалось создать {}: {error}", parent.display()))?;
-
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(error) => return Err(format!("Не удалось создать {}: {error}", path.display())),
-    };
-
-    file.write_all(contents)
-        .map_err(|error| format!("Не удалось записать {}: {error}", path.display()))
-}
+use std::process::{Command, Stdio};
+use std::thread;
 
 #[cfg(windows)]
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn MessageBoxW(
-        window: *mut std::ffi::c_void,
-        text: *const u16,
-        caption: *const u16,
-        kind: u32,
-    ) -> i32;
-}
-
-#[cfg(windows)]
-fn show_error(message: &str) {
+mod win_msg {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
 
-    let text: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
-    let title: Vec<u16> = OsStr::new(APP_NAME).encode_wide().chain(Some(0)).collect();
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    }
 
-    unsafe {
-        let _ = MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10);
+    pub fn show_info(title: &str, message: &str) {
+        let t: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
+        let m: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(0, m.as_ptr(), t.as_ptr(), 0x0000_0040);
+        }
+    }
+
+    pub fn show_error(title: &str, message: &str) {
+        let t: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
+        let m: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(0, m.as_ptr(), t.as_ptr(), 0x0000_0010);
+        }
     }
 }
 
 #[cfg(not(windows))]
-fn show_error(message: &str) {
-    eprintln!("{APP_NAME}: {message}");
+mod win_msg {
+    pub fn show_info(title: &str, message: &str) {
+        println!("{}: {}", title, message);
+    }
+    pub fn show_error(title: &str, message: &str) {
+        eprintln!("{}: {}", title, message);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdblockMode {
+    Off,
+    Dns,
+    Proxy,
+    Dnr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemoryPolicy {
+    Off,
+    Balanced,
+    Minimal,
+}
+
+impl MemoryPolicy {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Balanced => "balanced",
+            Self::Minimal => "minimal",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemoryTarget {
+    Low,
+    Standard,
+}
+
+impl MemoryTarget {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Standard => "standard",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Config {
+    portable: bool,
+    profile: String,
+    renderer_limit: u32,
+    process_per_site: bool,
+    v8_heap_mb: u32,
+    disk_cache_mb: u32,
+    media_cache_mb: u32,
+    ultra_low_ram: bool,
+    block_google_telemetry: bool,
+    adblock_mode: AdblockMode,
+    memory_policy: MemoryPolicy,
+    memory_target: MemoryTarget,
+    tab_idle_minutes: u64,
+    memory_check_minutes: u64,
+    custom_newtab: bool,
+    dns_server: String,
+    dns_only_sites: Vec<String>,
+    extra_flags: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            portable: false,
+            profile: "Default".to_string(),
+            // 0 = оставить управление Chromium: не навязывать глобальные лимиты без профиля нагрузки.
+            renderer_limit: 0,
+            process_per_site: false,
+            v8_heap_mb: 0,
+            disk_cache_mb: 0,
+            media_cache_mb: 0,
+            ultra_low_ram: false,
+            block_google_telemetry: true,
+            adblock_mode: AdblockMode::Dnr,
+            memory_policy: MemoryPolicy::Balanced,
+            memory_target: MemoryTarget::Low,
+            tab_idle_minutes: 20,
+            memory_check_minutes: 3,
+            custom_newtab: true,
+            dns_server: "1.1.1.1".to_string(),
+            dns_only_sites: Vec::new(),
+            extra_flags: Vec::new(),
+        }
+    }
+}
+
+#[inline]
+fn parse_bool(val: &str) -> Option<bool> {
+    match val.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn validate_profile_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Имя профиля не может быть пустым.".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(format!("Недопустимое имя профиля '{}'", trimmed));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn apply_ini_str(cfg: &mut Config, content: &str) -> Result<(), String> {
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with(';')
+            || line.starts_with('[')
+        {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        match key.as_str() {
+            "portable" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.portable = b;
+                }
+            }
+            "profile" => {
+                if !val.is_empty() {
+                    cfg.profile = validate_profile_name(val)?;
+                }
+            }
+            "renderer_limit" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    cfg.renderer_limit = n.clamp(0, 32);
+                }
+            }
+            "process_per_site" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.process_per_site = b;
+                }
+            }
+            "v8_heap_mb" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    cfg.v8_heap_mb = if n == 0 { 0 } else { n.clamp(64, 4096) };
+                }
+            }
+            "disk_cache_mb" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    cfg.disk_cache_mb = if n == 0 { 0 } else { n.clamp(10, 2048) };
+                }
+            }
+            "media_cache_mb" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    cfg.media_cache_mb = if n == 0 { 0 } else { n.clamp(5, 1024) };
+                }
+            }
+            "ultra_low_ram" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.ultra_low_ram = b;
+                }
+            }
+            "block_google_telemetry" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.block_google_telemetry = b;
+                }
+            }
+            "adblock_mode" => match val.to_ascii_lowercase().as_str() {
+                "off" | "false" | "0" => cfg.adblock_mode = AdblockMode::Off,
+                "dnr" | "rules" => cfg.adblock_mode = AdblockMode::Dnr,
+                "dns" | "fast" => cfg.adblock_mode = AdblockMode::Dns,
+                "proxy" | "full" => cfg.adblock_mode = AdblockMode::Proxy,
+                _ => {}
+            },
+            "memory_policy" => match val.to_ascii_lowercase().as_str() {
+                "off" | "disabled" => cfg.memory_policy = MemoryPolicy::Off,
+                "balanced" => cfg.memory_policy = MemoryPolicy::Balanced,
+                "minimal" => cfg.memory_policy = MemoryPolicy::Minimal,
+                _ => {}
+            },
+            "memory_target" => match val.to_ascii_lowercase().as_str() {
+                "low" => cfg.memory_target = MemoryTarget::Low,
+                "standard" | "normal" => cfg.memory_target = MemoryTarget::Standard,
+                _ => {}
+            },
+            "tab_idle_minutes" => {
+                if let Ok(n) = val.parse::<u64>() {
+                    cfg.tab_idle_minutes = n.clamp(5, 180);
+                }
+            }
+            "memory_check_minutes" => {
+                if let Ok(n) = val.parse::<u64>() {
+                    cfg.memory_check_minutes = n.clamp(1, 15);
+                }
+            }
+            "custom_newtab" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.custom_newtab = b;
+                }
+            }
+            "dns_server" => {
+                if !val.is_empty() {
+                    cfg.dns_server = val.to_string();
+                }
+            }
+            "dns_only_sites" => {
+                let mut seen = HashSet::new();
+                cfg.dns_only_sites = val
+                    .split([',', ';', ' '])
+                    .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
+                    .filter(|s| {
+                        s.len() <= 253
+                            && s.is_ascii()
+                            && s.contains('.')
+                            && !s.starts_with('.')
+                            && !s.ends_with('.')
+                            && !s.contains('/')
+                            && !s.contains(':')
+                            && seen.insert(s.clone())
+                    })
+                    .take(32)
+                    .collect();
+            }
+            "extra_flags" => {
+                cfg.extra_flags = val.split_whitespace().map(|s| s.to_string()).collect();
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn load_config(exe_dir: &Path) -> Result<Config, String> {
+    let mut cfg = Config::default();
+
+    if exe_dir.join("portable.flag").is_file() || exe_dir.join("mint-portable.txt").is_file() {
+        cfg.portable = true;
+    }
+
+    let profile_txt = exe_dir.join("profile-directory.txt");
+    if profile_txt.is_file() {
+        let raw = fs::read_to_string(&profile_txt)
+            .map_err(|e| format!("Не удалось прочитать {}: {}", profile_txt.display(), e))?;
+        if !raw.trim().is_empty() {
+            cfg.profile = validate_profile_name(&raw)?;
+        }
+    }
+
+    let ini_path = exe_dir.join("mint.ini");
+    if ini_path.is_file() {
+        let raw = fs::read_to_string(&ini_path)
+            .map_err(|e| format!("Не удалось прочитать {}: {}", ini_path.display(), e))?;
+        apply_ini_str(&mut cfg, &raw)?;
+    }
+
+    Ok(cfg)
+}
+
+fn find_chromium(exe_dir: &Path) -> Option<PathBuf> {
+    let local_candidates = [
+        "runtime\\chrome-win64\\chrome.exe",
+        "chrome-win64\\chrome.exe",
+        "chrome\\chrome.exe",
+        "chromium\\chrome.exe",
+    ];
+    for rel in local_candidates {
+        let p = exe_dir.join(rel);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+        let mint_runtime = PathBuf::from(&local_app_data)
+            .join("MINTbrowser")
+            .join("runtime")
+            .join("chrome-win64")
+            .join("chrome.exe");
+        if mint_runtime.is_file() {
+            return Some(mint_runtime);
+        }
+    }
+
+    let env_paths = [
+        ("LOCALAPPDATA", "Chromium\\Application\\chrome.exe"),
+        ("LOCALAPPDATA", "Google\\Chrome\\Application\\chrome.exe"),
+        ("PROGRAMFILES", "Chromium\\Application\\chrome.exe"),
+        ("PROGRAMFILES", "Google\\Chrome\\Application\\chrome.exe"),
+        ("PROGRAMFILES(X86)", "Chromium\\Application\\chrome.exe"),
+        (
+            "PROGRAMFILES(X86)",
+            "Google\\Chrome\\Application\\chrome.exe",
+        ),
+    ];
+    for (var, rel) in env_paths {
+        if let Ok(base) = env::var(var) {
+            let p = PathBuf::from(base).join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+
+    None
+}
+
+fn resolve_user_data_dir(exe_dir: &Path, portable: bool) -> Result<PathBuf, String> {
+    if portable {
+        return Ok(exe_dir.join("MINTbrowser-data"));
+    }
+
+    if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+        return Ok(PathBuf::from(local_app_data)
+            .join("MINTbrowser")
+            .join("User Data"));
+    }
+    if let Ok(user_profile) = env::var("USERPROFILE") {
+        return Ok(PathBuf::from(user_profile)
+            .join("AppData")
+            .join("Local")
+            .join("MINTbrowser")
+            .join("User Data"));
+    }
+
+    Err("Windows не передал LOCALAPPDATA/USERPROFILE.".to_string())
+}
+
+fn adblock_list_path(exe_dir: &Path, portable: bool) -> PathBuf {
+    if portable {
+        exe_dir.join("adblock.txt")
+    } else if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+        PathBuf::from(local_app_data)
+            .join("MINTbrowser")
+            .join("adblock.txt")
+    } else {
+        exe_dir.join("adblock.txt")
+    }
+}
+
+const DEFAULT_LOCAL_STATE: &str = r#"{"browser":{"check_default_browser":false,"enabled_labs_experiments":[]},"user_experience_metrics":{"reporting_enabled":false},"background_mode":{"enabled":false},"hardware_acceleration_mode_enabled":true,"dns_over_https":{"mode":"off"}}"#;
+
+const DEFAULT_PREFERENCES: &str = r#"{"homepage":"https://www.google.com","homepage_is_newtabpage":false,"browser":{"show_home_button":true,"check_default_browser":false},"bookmark_bar":{"show_apps_shortcut":false},"distribution":{"import_bookmarks":false,"import_history":false,"import_search_engine":false,"make_chrome_default":false,"skip_first_run_ui":true,"suppress_first_run_bubble":true},"alternate_error_pages":{"enabled":false},"autofill":{"profile_enabled":false,"credit_card_enabled":false},"credentials_enable_service":false,"intl":{"accept_languages":"ru,ru-RU,en-US,en"},"net":{"network_prediction_options":2},"payments":{"can_make_payment_enabled":false},"shopping_list":{"enabled":false},"spellcheck":{"dictionaries":[],"use_spelling_service":false},"profile":{"default_content_setting_values":{"notifications":2,"geolocation":2,"background_sync":2,"media_stream_mic":2,"media_stream_camera":2},"password_manager_enabled":false},"safebrowsing":{"enabled":true,"scout_reporting_enabled":false},"search":{"suggest_enabled":true,"instant_enabled":false},"translate":{"enabled":true},"ntp":{"hide_default_top_sites":true},"signin":{"allowed":false},"sync":{"requested":false},"privacy_sandbox":{"m1":{"topics_enabled":false,"fledge_enabled":false,"ad_measurement_enabled":false}},"performance_tuning":{"high_efficiency_mode":{"state":1}},"default_search_provider_data":{"template_url_data":{"keyword":"google.com","short_name":"Google","url":"https://www.google.com/search?q={searchTerms}","suggestions_url":"https://www.google.com/complete/search?client=chrome&q={searchTerms}","favicon_url":"https://www.google.com/favicon.ico","safe_for_autoreplace":true,"is_active":1}}}"#;
+
+const MINT_NEWTAB_HTML: &str = r#"<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>MINT</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1412;color:#e6f4ee;font-family:system-ui,-apple-system,sans-serif}main{width:min(560px,90vw);text-align:center}h1{font-size:38px;letter-spacing:4px;margin:0 0 22px;color:#5eead4;font-weight:700}form{display:flex;gap:8px}input{flex:1;padding:13px 16px;border-radius:12px;border:1px solid #23352f;background:#161e1b;color:#e6f4ee;font-size:15px;outline:none}input:focus{border-color:#5eead4}button{padding:0 20px;border-radius:12px;border:0;background:#2dd4bf;color:#08201b;font-weight:600;cursor:pointer;font-size:15px}.links{margin-top:20px;display:flex;justify-content:center;gap:14px;flex-wrap:wrap}.links a{color:#94b8ad;text-decoration:none;font-size:13px;padding:6px 12px;border-radius:8px;background:#161e1b;border:1px solid #1f2e29}.links a:hover{color:#5eead4;border-color:#2dd4bf}</style></head><body><main><h1>MINT</h1><form action="https://www.google.com/search" method="get"><input name="q" placeholder="Поиск в Google или введите запрос..." autofocus><button type="submit">Найти</button></form><div class="links"><a href="https://www.google.com">Google</a><a href="https://www.youtube.com">YouTube</a><a href="https://github.com">GitHub</a><a href="https://web.telegram.org">Telegram</a></div></main></body></html>"#;
+
+// Не удаляем каталоги профиля при каждом запуске. Chromium сам управляет
+// кэшами, Crashpad и локальными компонентами; принудительное удаление на старте
+// создаёт лишний I/O и может сбрасывать полезные данные между сессиями.
+
+fn ensure_custom_newtab(user_data_dir: &Path) -> Option<String> {
+    let html_path = user_data_dir.join("mint-newtab.html");
+    if !html_path.is_file() {
+        fs::write(&html_path, MINT_NEWTAB_HTML).ok()?;
+    }
+    let normalized = html_path.to_string_lossy().replace('\\', "/");
+    Some(format!("file:///{}", normalized.trim_start_matches('/')))
+}
+
+fn build_selective_dns_rules(dns_server: &str, sites: &[String]) -> Option<String> {
+    if sites.is_empty() {
+        return None;
+    }
+
+    // DNS-запросы независимы. Обрабатываем максимум 8 доменов параллельно,
+    // чтобы таймаут одного домена не задерживал всю конфигурацию последовательно.
+    let mut parts = Vec::with_capacity(sites.len() * 2);
+    for chunk in sites.chunks(8) {
+        let resolved = thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .cloned()
+                .map(|site| {
+                    let server = dns_server.to_string();
+                    scope.spawn(move || {
+                        let ip = dns::resolve_a_via_dns(&site, &server);
+                        let www_ip = if !site.starts_with("www.") {
+                            dns::resolve_a_via_dns(&format!("www.{}", site), &server)
+                        } else {
+                            None
+                        };
+                        (site, ip, www_ip)
+                    })
+                })
+                .collect();
+
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok())
+                .collect::<Vec<_>>()
+        });
+
+        for (site, ip, www_ip) in resolved {
+            if let Some(ip) = ip {
+                parts.push(format!("MAP {} {}", site, ip));
+            }
+            if let Some(ip) = www_ip {
+                parts.push(format!("MAP www.{} {}", site, ip));
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(","))
+    }
+}
+
+#[cfg(windows)]
+fn apply_windows_policies() -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const KEY_WRITE: u32 = 0x20006;
+    const REG_DWORD: u32 = 4;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegCreateKeyExW(
+            hkey: isize,
+            sub_key: *const u16,
+            reserved: u32,
+            class: *const u16,
+            options: u32,
+            sam_desired: u32,
+            security_attrs: *const u8,
+            phk_result: *mut isize,
+            disposition: *mut u32,
+        ) -> i32;
+        fn RegSetValueExW(
+            hkey: isize,
+            value_name: *const u16,
+            reserved: u32,
+            dw_type: u32,
+            lp_data: *const u8,
+            cb_data: u32,
+        ) -> i32;
+        fn RegDeleteValueW(hkey: isize, value_name: *const u16) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> { OsStr::new(s).encode_wide().chain(Some(0)).collect() };
+
+    let policies: &[(&str, u32)] = &[
+        ("MetricsReportingEnabled", 0),
+        ("UrlKeyedAnonymizedDataCollectionEnabled", 0),
+        ("SafeBrowsingEnabled", 1),
+        ("SpellCheckServiceEnabled", 0),
+        ("FeedbackSurveysEnabled", 0),
+        ("UserFeedbackAllowed", 0),
+        ("PromotionalTabsEnabled", 0),
+        ("BrowserSignin", 0),
+        ("SyncDisabled", 1),
+        ("NetworkPredictionOptions", 2),
+        ("BackgroundModeEnabled", 0),
+        ("AutofillAddressEnabled", 0),
+        ("AutofillCreditCardEnabled", 0),
+        ("PasswordManagerEnabled", 0),
+        ("PrivacySandboxPromptEnabled", 0),
+        ("PrivacySandboxAdTopicsEnabled", 0),
+        ("PrivacySandboxSiteEnabledAdsEnabled", 0),
+        ("PrivacySandboxAdMeasurementEnabled", 0),
+        ("WebRtcEventLogCollectionAllowed", 0),
+        ("CloudReportingEnabled", 0),
+        ("GenAILocalFoundationalModelSettings", 1),
+        ("GenAISettings", 2),
+        ("TabOrganizerSettings", 2),
+        ("HistorySearchSettings", 2),
+        ("CreateThemesSettings", 2),
+        ("HelpMeWriteSettings", 2),
+        ("LensOverlaySettings", 1),
+        ("PaymentMethodQueryEnabled", 0),
+        ("ShoppingListEnabled", 0),
+        ("EnableMediaRouter", 0),
+        ("ShowCastIconInToolbar", 0),
+        ("SideSearchEnabled", 0),
+        ("SearchCompanionEnabled", 0),
+        ("ShowAppsShortcutInBookmarkBar", 0),
+        ("DefaultNotificationsSetting", 2),
+        ("DefaultGeolocationSetting", 2),
+        ("ExtensionManifestV2Availability", 2),
+    ];
+
+    for subkey in [
+        "Software\\Policies\\Chromium",
+        "Software\\Policies\\Google\\Chrome",
+    ] {
+        let sub_w = to_wide(subkey);
+        let mut hkey: isize = 0;
+        let res = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                sub_w.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                KEY_WRITE,
+                std::ptr::null(),
+                &mut hkey,
+                std::ptr::null_mut(),
+            )
+        };
+        if res != 0 {
+            return Err(format!(
+                "Не удалось открыть реестр для политики {} (код {})",
+                subkey, res
+            ));
+        }
+        for (name, val) in policies {
+            let name_w = to_wide(name);
+            let bytes = val.to_le_bytes();
+            let set_result =
+                unsafe { RegSetValueExW(hkey, name_w.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), 4) };
+            if set_result != 0 {
+                unsafe {
+                    RegCloseKey(hkey);
+                }
+                return Err(format!(
+                    "Не удалось установить политику {} (код {})",
+                    name, set_result
+                ));
+            }
+        }
+        for removed in [
+            "TranslateEnabled",
+            "LiveCaptionEnabled",
+            "LiveTranslateEnabled",
+        ] {
+            let rem_w = to_wide(removed);
+            unsafe {
+                RegDeleteValueW(hkey, rem_w.as_ptr());
+            }
+        }
+        unsafe {
+            RegCloseKey(hkey);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn apply_windows_policies() -> Result<(), String> {
+    Ok(())
+}
+
+fn init_profile_if_needed(user_data_dir: &Path, profile_name: &str) -> Result<(), String> {
+    let backup_root = user_data_dir.join("MINT-profile-backups");
+    let backup = profile::migrate_profile_if_needed(
+        user_data_dir,
+        profile_name,
+        DEFAULT_LOCAL_STATE.as_bytes(),
+        DEFAULT_PREFERENCES.as_bytes(),
+        &backup_root,
+    )?;
+    if let Some(path) = backup {
+        let _ = fs::write(
+            user_data_dir.join("mint-profile-last-backup.txt"),
+            format!("{}\n", path.display()),
+        );
+    }
+    apply_windows_policies()?;
+    Ok(())
+}
+
+fn collect_extensions(exe_dir: &Path) -> Option<String> {
+    let candidates = [
+        exe_dir.join("extension").join("mint-translate"),
+        exe_dir.join("theme-mint"),
+    ];
+    let mut loaded = Vec::new();
+    for dir in candidates {
+        if dir.join("manifest.json").is_file() {
+            loaded.push(dir.to_string_lossy().into_owned());
+        }
+    }
+    if loaded.is_empty() {
+        None
+    } else {
+        Some(loaded.join(","))
+    }
+}
+
+#[inline]
+fn is_url_like(arg: &str) -> bool {
+    let lower = arg.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("chrome://")
+        || lower.starts_with("chrome-extension://")
+        || lower.starts_with("file://")
+        || lower.starts_with("edge://")
+        || lower.starts_with("about:")
+        || lower.starts_with("view-source:")
+}
+
+fn url_encode_query(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() * 2);
+    for b in q.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                let hi = (b >> 4) & 0xF;
+                let lo = b & 0xF;
+                out.push(
+                    char::from_digit(hi as u32, 16)
+                        .unwrap()
+                        .to_ascii_uppercase(),
+                );
+                out.push(
+                    char::from_digit(lo as u32, 16)
+                        .unwrap()
+                        .to_ascii_uppercase(),
+                );
+            }
+        }
+    }
+    out
+}
+
+#[inline]
+fn build_target_arg(arg: &str) -> String {
+    if is_url_like(arg) {
+        arg.to_string()
+    } else if arg.contains('.') && !arg.contains(' ') {
+        format!("https://{}", arg)
+    } else {
+        format!("https://www.google.com/search?q={}", url_encode_query(arg))
+    }
+}
+
+fn main() {
+    let exe_path = match env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            win_msg::show_error(
+                "MINT Браузер",
+                &format!("Не удалось определить путь exe: {}", e),
+            );
+            return;
+        }
+    };
+
+    let exe_dir = match exe_path.parent() {
+        Some(d) => d,
+        None => {
+            win_msg::show_error("MINT Браузер", "Не удалось определить папку приложения.");
+            return;
+        }
+    };
+
+    let mut cfg = match load_config(exe_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            win_msg::show_error("MINT Браузер", &e);
+            return;
+        }
+    };
+
+    let mut mint_debug = false;
+    let mut update_adblock = false;
+    let mut passthrough_flags: Vec<String> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+
+    let mut raw_args = env::args().skip(1);
+    while let Some(arg) = raw_args.next() {
+        if arg == "--mint-debug" {
+            mint_debug = true;
+        } else if arg == "--ultra-low-ram" {
+            cfg.ultra_low_ram = true;
+        } else if arg == "--adblock-proxy" {
+            cfg.adblock_mode = AdblockMode::Proxy;
+        } else if arg == "--no-adblock" {
+            cfg.adblock_mode = AdblockMode::Off;
+        } else if arg == "--update-adblock" {
+            update_adblock = true;
+        } else if let Some(val) = arg.strip_prefix("--profile=") {
+            match validate_profile_name(val) {
+                Ok(p) => cfg.profile = p,
+                Err(e) => {
+                    win_msg::show_error("MINT Браузер", &e);
+                    return;
+                }
+            }
+        } else if arg == "--profile" {
+            match raw_args.next() {
+                Some(val) => match validate_profile_name(&val) {
+                    Ok(p) => cfg.profile = p,
+                    Err(e) => {
+                        win_msg::show_error("MINT Браузер", &e);
+                        return;
+                    }
+                },
+                None => {
+                    win_msg::show_error("MINT Браузер", "Не указано имя профиля после --profile.");
+                    return;
+                }
+            }
+        } else if arg.starts_with("--") {
+            passthrough_flags.push(arg);
+        } else {
+            targets.push(build_target_arg(&arg));
+        }
+    }
+
+    let list_path = adblock_list_path(exe_dir, cfg.portable);
+    if update_adblock {
+        match adblock::download_adblock_list(&list_path) {
+            Ok(count) => win_msg::show_info(
+                "MINT Браузер",
+                &format!("База блокировщика рекламы обновлена ({} доменов).", count),
+            ),
+            Err(e) => win_msg::show_error("MINT Браузер", &e),
+        }
+        return;
+    }
+
+    let chrome_exe = match find_chromium(exe_dir) {
+        Some(p) => p,
+        None => {
+            win_msg::show_error(
+                "MINT Браузер",
+                "Не найден Chromium. Запустите mint-setup.exe для установки движка или установите Chrome.",
+            );
+            return;
+        }
+    };
+
+    let user_data_dir = match resolve_user_data_dir(exe_dir, cfg.portable) {
+        Ok(d) => d,
+        Err(e) => {
+            win_msg::show_error("MINT Браузер", &e);
+            return;
+        }
+    };
+
+    if let Err(e) = init_profile_if_needed(&user_data_dir, &cfg.profile) {
+        win_msg::show_error("MINT Браузер", &e);
+        return;
+    }
+
+    let mut args: Vec<String> = Vec::with_capacity(48);
+    args.push(format!("--user-data-dir={}", user_data_dir.display()));
+    args.push(format!("--profile-directory={}", cfg.profile));
+    args.extend([
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--no-experiments".into(),
+        "--disable-background-mode".into(),
+        "--disable-breakpad".into(),
+        "--disable-logging".into(),
+        "--no-service-autorun".into(),
+        "--no-pings".into(),
+        "--disable-default-apps".into(),
+        "--disable-domain-reliability".into(),
+        "--disable-sync".into(),
+        "--wm-window-animations-disabled".into(),
+        "--lang=ru".into(),
+        "--new-window".into(),
+        "--window-name=MINT".into(),
+    ]);
+
+    // По умолчанию не ограничиваем число renderer-процессов, V8 heap и кэши:
+    // внутренние эвристики Chromium лучше учитывают изоляцию сайтов и реальные сайты.
+    // Значения > 0 оставлены как явные экспертные overrides в mint.ini.
+    if cfg.renderer_limit > 0 {
+        args.push(format!("--renderer-process-limit={}", cfg.renderer_limit));
+    }
+    if cfg.process_per_site {
+        // Chromium groups same-site pages in one renderer. This can save RAM,
+        // but increases shared failure/resource contention between those pages.
+        args.push("--process-per-site".into());
+    }
+    if cfg.v8_heap_mb > 0 {
+        args.push(format!(
+            "--js-flags=--max-old-space-size={}",
+            cfg.v8_heap_mb
+        ));
+    }
+    if cfg.disk_cache_mb > 0 {
+        args.push(format!(
+            "--disk-cache-size={}",
+            cfg.disk_cache_mb as u64 * 1024 * 1024
+        ));
+    }
+    if cfg.media_cache_mb > 0 {
+        args.push(format!(
+            "--media-cache-size={}",
+            cfg.media_cache_mb as u64 * 1024 * 1024
+        ));
+    }
+
+    // Режим низкой памяти включает ограничения только по явному запросу.
+    // Site Isolation, Safe Browsing, BFCache в обычном режиме и процессная
+    // архитектура Chromium не ослабляются ради небольшой экономии RAM.
+    if cfg.ultra_low_ram {
+        args.push("--enable-low-end-device-mode".into());
+        args.push("--aggressive-cache-discard".into());
+        args.push(
+            "--disable-features=BackForwardCache,Prerender2,SpeculativeServiceWorkerWarmUp".into(),
+        );
+    }
+
+    let selective_dns = build_selective_dns_rules(&cfg.dns_server, &cfg.dns_only_sites);
+    let mut proxy_guard = None;
+    let extension_dir = exe_dir.join("extension").join("mint-translate");
+    let rules_path = extension_dir.join("adblock-rules.json");
+    let mut compiled_dnr = false;
+    if cfg.adblock_mode != AdblockMode::Dnr && extension_dir.join("manifest.json").is_file() {
+        // Fail closed on a stale ruleset: do not launch with old DNR rules if the
+        // user explicitly selected dns/off/proxy and the rules file cannot clear.
+        if let Err(error) = adblock::clear_dnr_rules(&rules_path) {
+            win_msg::show_error("MINT AdBlock", &format!(
+                "Не удалось очистить предыдущие DNR-правила. Браузер не запущен, чтобы не применять старую блокировку.\n{}",
+                error
+            ));
+            return;
+        }
+    }
+    if cfg.adblock_mode == AdblockMode::Dnr && extension_dir.join("manifest.json").is_file() {
+        let allow_path = exe_dir.join("adblock-allow.txt");
+        match adblock::compile_dnr_rules(&list_path, &allow_path, &rules_path) {
+            Ok(stats) => {
+                compiled_dnr = true;
+                if mint_debug {
+                    let _ = fs::write(exe_dir.join("mint-adblock.log"), format!(
+                        "DNR compiled: blocked_domains={} allow_exceptions={} skipped_lines={} generated_rules={}\n",
+                        stats.blocked_domains, stats.allow_exceptions, stats.skipped_lines, stats.generated_rules
+                    ));
+                }
+            }
+            Err(error) => {
+                // Clear a stale rule set before falling back to DNS; otherwise the
+                // extension could keep enforcing rules from an earlier successful run.
+                if let Err(clear_error) = adblock::clear_dnr_rules(&rules_path) {
+                    win_msg::show_error("MINT AdBlock", &format!(
+                        "Не удалось собрать DNR и очистить старые правила. Браузер не запущен.\nПричина: {}\nОчистка: {}",
+                        error, clear_error
+                    ));
+                    return;
+                }
+                win_msg::show_error(
+                    "MINT AdBlock",
+                    &format!(
+                        "Не удалось собрать DNR-правила. Используется DNS fallback.\n{}",
+                        error
+                    ),
+                );
+            }
+        }
+    }
+
+    let mut combined_rules: Option<String> = match cfg.adblock_mode {
+        AdblockMode::Off => {
+            adblock::build_host_resolver_rules(cfg.block_google_telemetry, false, &list_path)
+        }
+        AdblockMode::Dnr if compiled_dnr => {
+            adblock::build_host_resolver_rules(cfg.block_google_telemetry, false, &list_path)
+        }
+        AdblockMode::Dnr | AdblockMode::Dns => {
+            adblock::build_host_resolver_rules(cfg.block_google_telemetry, true, &list_path)
+        }
+        AdblockMode::Proxy => {
+            let base =
+                adblock::build_host_resolver_rules(cfg.block_google_telemetry, false, &list_path);
+            match adblock::start_adblock_proxy(&list_path) {
+                Ok((port, handle)) => {
+                    args.push(format!("--proxy-server=http://127.0.0.1:{}", port));
+                    args.push("--proxy-bypass-list=<-loopback>".into());
+                    proxy_guard = Some(handle);
+                }
+                Err(e) => {
+                    win_msg::show_error(
+                        "MINT Браузер",
+                        &format!("Не удалось запустить Rust-прокси блокировщика: {}", e),
+                    );
+                    return;
+                }
+            }
+            base
+        }
+    };
+
+    if let Some(sdns) = selective_dns {
+        combined_rules = Some(match combined_rules {
+            Some(existing) => format!("{},{}", existing, sdns),
+            None => sdns,
+        });
+    }
+    if let Some(rules) = combined_rules {
+        args.push(format!("--host-resolver-rules={}", rules));
+    }
+
+    // Расширение MINT AI Translate применяет скомпилированные DNR-правила; дополнительная тема загружается при наличии.
+    if let Some(theme) = collect_extensions(exe_dir) {
+        args.push(format!("--load-extension={}", theme));
+    }
+
+    args.extend(cfg.extra_flags);
+    args.extend(passthrough_flags);
+
+    if targets.is_empty() {
+        if cfg.custom_newtab {
+            if let Some(local_tab) = ensure_custom_newtab(&user_data_dir) {
+                args.push(local_tab);
+            } else {
+                args.push("chrome://newtab".into());
+            }
+        } else {
+            args.push("chrome://newtab".into());
+        }
+    } else {
+        args.extend(targets);
+    }
+
+    if mint_debug {
+        let log_body = format!(
+            "chrome_exe: {}\nuser_data_dir: {}\nprofile: {}\nadblock_mode: {:?}\nargs:\n{}\n",
+            chrome_exe.display(),
+            user_data_dir.display(),
+            cfg.profile,
+            cfg.adblock_mode,
+            args.join("\n")
+        );
+        let _ = fs::write(exe_dir.join("mint-debug.log"), log_body);
+    }
+
+    let mut cmd = Command::new(&chrome_exe);
+    cmd.args(&args)
+        // Эти переменные наследуются Native Messaging Host процессом Chromium.
+        // Сам браузер не читает их как флаги; они задают только безопасную
+        // политику Rust memory endpoint для расширения MINT.
+        .env("MINT_MEMORY_POLICY", cfg.memory_policy.as_str())
+        .env("MINT_MEMORY_TARGET", cfg.memory_target.as_str())
+        .env("MINT_TAB_IDLE_MINUTES", cfg.tab_idle_minutes.to_string())
+        .env(
+            "MINT_MEMORY_CHECK_MINUTES",
+            cfg.memory_check_minutes.to_string(),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            if proxy_guard.is_some() {
+                // В режиме proxy ждём завершения браузера, чтобы локальный Rust-прокси работал всё время сессии
+                let _ = child.wait();
+            }
+        }
+        Err(e) => {
+            win_msg::show_error(
+                "MINT Браузер",
+                &format!("Не удалось запустить Chromium: {}", e),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_profile_name, normalize_target};
+    use super::*;
 
     #[test]
-    fn keeps_explicit_urls() {
-        assert_eq!(normalize_target("https://example.com"), "https://example.com");
-        assert_eq!(normalize_target("chrome://settings"), "chrome://settings");
+    fn test_default_config_leaves_chromium_resource_autotuning_enabled() {
+        let cfg = Config::default();
+        assert_eq!(cfg.renderer_limit, 0);
+        assert!(!cfg.process_per_site);
+        assert_eq!(cfg.v8_heap_mb, 0);
+        assert_eq!(cfg.disk_cache_mb, 0);
+        assert_eq!(cfg.media_cache_mb, 0);
+        assert!(!cfg.ultra_low_ram);
+        assert_eq!(cfg.memory_policy, MemoryPolicy::Balanced);
+        assert_eq!(cfg.memory_target, MemoryTarget::Low);
+        assert_eq!(cfg.tab_idle_minutes, 20);
+        assert_eq!(cfg.memory_check_minutes, 3);
     }
 
     #[test]
-    fn adds_https_to_domain() {
-        assert_eq!(normalize_target("example.com"), "https://example.com");
+    fn test_zero_means_chromium_managed_limits() {
+        let mut cfg = Config::default();
+        apply_ini_str(
+            &mut cfg,
+            "renderer_limit=0\nv8_heap_mb=0\ndisk_cache_mb=0\nmedia_cache_mb=0",
+        )
+        .unwrap();
+        assert_eq!(cfg.renderer_limit, 0);
+        assert_eq!(cfg.v8_heap_mb, 0);
+        assert_eq!(cfg.disk_cache_mb, 0);
+        assert_eq!(cfg.media_cache_mb, 0);
     }
 
     #[test]
-    fn searches_plain_text() {
+    fn test_validate_profile_name() {
+        assert_eq!(validate_profile_name("  Work  ").unwrap(), "Work");
+        assert!(validate_profile_name("").is_err());
+        assert!(validate_profile_name("bad/name").is_err());
+        assert!(validate_profile_name("bad:name").is_err());
+    }
+
+    #[test]
+    fn test_parse_ini_config() {
+        let mut cfg = Config::default();
+        let ini = "
+            portable = true
+            profile = Work
+            renderer_limit = 2
+            process_per_site = true
+            v8_heap_mb = 192
+            disk_cache_mb = 30
+            media_cache_mb = 10
+            ultra_low_ram = true
+            block_google_telemetry = false
+            adblock_mode = proxy
+            memory_policy = balanced
+            memory_target = low
+            tab_idle_minutes = 22
+            memory_check_minutes = 4
+            extra_flags = --mute-audio --force-dark-mode
+        ";
+        apply_ini_str(&mut cfg, ini).unwrap();
+        assert!(cfg.portable);
+        assert_eq!(cfg.profile, "Work");
+        assert_eq!(cfg.renderer_limit, 2);
+        assert!(cfg.process_per_site);
+        assert_eq!(cfg.v8_heap_mb, 192);
+        assert_eq!(cfg.disk_cache_mb, 30);
+        assert_eq!(cfg.media_cache_mb, 10);
+        assert!(cfg.ultra_low_ram);
+        assert!(!cfg.block_google_telemetry);
+        assert_eq!(cfg.adblock_mode, AdblockMode::Proxy);
+        assert_eq!(cfg.memory_policy, MemoryPolicy::Balanced);
+        assert_eq!(cfg.memory_target, MemoryTarget::Low);
+        assert_eq!(cfg.tab_idle_minutes, 22);
+        assert_eq!(cfg.memory_check_minutes, 4);
+        assert_eq!(cfg.extra_flags, vec!["--mute-audio", "--force-dark-mode"]);
+    }
+
+    #[test]
+    fn test_dns_only_sites_are_deduplicated_and_bounded() {
+        let mut cfg = Config::default();
+        apply_ini_str(
+            &mut cfg,
+            "dns_only_sites=example.com;EXAMPLE.com.;bad/path;localhost",
+        )
+        .unwrap();
+        assert_eq!(cfg.dns_only_sites, vec!["example.com"]);
+    }
+
+    #[test]
+    fn test_build_target_arg() {
         assert_eq!(
-            normalize_target("rust browser"),
-            "https://duckduckgo.com/?q=rust%20browser"
+            build_target_arg("https://example.com"),
+            "https://example.com"
         );
-    }
-
-    #[test]
-    fn handles_empty_input() {
-        assert_eq!(normalize_target("   "), "chrome://newtab");
-    }
-
-    #[test]
-    fn accepts_chrome_profile_folder_names() {
-        assert!(is_valid_profile_name("Default"));
-        assert!(is_valid_profile_name("Profile 1"));
-        assert!(is_valid_profile_name("Profile 27"));
-    }
-
-    #[test]
-    fn rejects_profile_path_traversal() {
-        assert!(!is_valid_profile_name(".."));
-        assert!(!is_valid_profile_name("../Default"));
-        assert!(!is_valid_profile_name("Profile ../"));
-        assert!(!is_valid_profile_name("C:\\Windows"));
+        assert_eq!(build_target_arg("example.com"), "https://example.com");
+        assert_eq!(
+            build_target_arg("rust lang"),
+            "https://www.google.com/search?q=rust+lang"
+        );
     }
 }

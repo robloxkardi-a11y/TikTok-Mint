@@ -1,17 +1,46 @@
 [package]
 name = "mint-browser"
-version = "1.4.0"
-edition = "2024"
-license = "MIT"
-description = "Rust launcher and profile manager for a full Chromium browser"
+version = "0.7.0"
+edition = "2021"
+description = "Rust launcher, installer and resource-aware services for MINT Browser"
+build = "build.rs"
 
 [[bin]]
 name = "mint-browser"
 path = "src/main.rs"
 
+[[bin]]
+name = "mint-setup"
+path = "src/bin/mint_setup.rs"
+
+[[bin]]
+name = "mint-native-host"
+path = "src/bin/mint_native_host.rs"
+
+[[bin]]
+name = "mint-profile"
+path = "src/bin/mint_profile.rs"
+
+[[bin]]
+name = "mint-monitor"
+path = "src/bin/mint_monitor.rs"
+
+[dependencies]
+ureq = "2"
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+serde_json = "1"
+url = "2"
+sysinfo = { version = "=0.30.13", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
 [profile.release]
 opt-level = 3
-lto = true
+lto = "fat"
 codegen-units = 1
-strip = "symbols"
 panic = "abort"
+strip = true
+
+[target.'cfg(windows)'.dependencies]
+mslnk = "0.1"

@@ -1,0 +1,41 @@
+name: MINT Browser Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Windows binaries
+        run: cargo build --release --bins
+
+      - name: Package EXE files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/MINT-Browser/bin
+          Copy-Item target/release/mint-browser.exe dist/MINT-Browser/bin/
+          Copy-Item target/release/mint-setup.exe dist/MINT-Browser/bin/
+          Copy-Item target/release/mint-native-host.exe dist/MINT-Browser/bin/
+          Copy-Item target/release/mint-profile.exe dist/MINT-Browser/bin/
+          Copy-Item target/release/mint-monitor.exe dist/MINT-Browser/bin/
+          if (Test-Path extension) {
+            Copy-Item extension dist/MINT-Browser/ -Recurse
+          }
+          Compress-Archive -Path dist/MINT-Browser -DestinationPath MINT-Browser-Windows.zip
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINT-Browser-Windows
+          path: MINT-Browser-Windows.zip
+          retention-days: 7
