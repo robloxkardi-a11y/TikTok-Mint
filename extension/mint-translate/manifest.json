@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "MINT AI Translate",
+  "version": "1.5.0",
+  "description": "Лёгкий ИИ-переводчик страниц и текста как носитель языка",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage",
+    "declarativeNetRequest",
+    "nativeMessaging",
+    "tabs",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "http://[::1]/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MINT AI Translate"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuSE5Eq5Eu35N8eXnxTCsAY1XGWa+Za3pxLZ1qhW4bgV+VNXKvLQnWJeBCGAKyJMSglhbHp/cOiBz3C0yWrAdlCQniHsi9E936YnPzoIDk56NJZpvOu0NHb4Ne+23RPttrjYNWzyCxVXnr29FLeE/55UgQFvSxXFOQ984xi/7eEIzom+aa2sWrMoydi3NtpATkcijYj+j+Z3HOA1zqgCqXvFsqjRuMP2aowOfRSHKCVXBu7O8WWQ/heveO06rLclGiwrbNq/x113Q/Utn328ojimaK7s/1g16E56BTh/PCwdWmrlr9MrwYfKCUgzHdJbZWAtXY9tzsrxCzIPx8TN4dwIDAQAB",
+  "minimum_chrome_version": "120"
+}

@@ -1,0 +1,22 @@
+# Профиль MINT Browser 0.7.0 для систем с 4–8 ГБ ОЗУ.
+# Это целевая конфигурация Balanced + Low: Chromium сохраняет собственную
+# настройку процессов, V8 и кэшей; MINT выгружает старые вкладки только
+# при подтверждённом дефиците доступной физической памяти.
+portable = false
+profile = Default
+renderer_limit = 0
+process_per_site = false
+v8_heap_mb = 0
+disk_cache_mb = 0
+media_cache_mb = 0
+ultra_low_ram = false
+block_google_telemetry = true
+adblock_mode = dnr
+memory_policy = balanced
+memory_target = low
+tab_idle_minutes = 20
+memory_check_minutes = 3
+custom_newtab = true
+dns_server = 1.1.1.1
+dns_only_sites =
+extra_flags =

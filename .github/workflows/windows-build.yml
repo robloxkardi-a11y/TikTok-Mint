@@ -8,18 +8,19 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Build Windows binaries
-        working-directory: mint-browser
         run: cargo build --release --bins
 
       - name: Package EXE files
         shell: pwsh
-        working-directory: mint-browser
         run: |
           New-Item -ItemType Directory -Force -Path dist/MINT-Browser/bin
           Copy-Item target/release/mint-browser.exe dist/MINT-Browser/bin/
@@ -36,5 +37,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MINT-Browser-Windows
-          path: mint-browser/MINT-Browser-Windows.zip
+          path: MINT-Browser-Windows.zip
           retention-days: 7

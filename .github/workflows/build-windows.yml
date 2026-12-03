@@ -109,22 +109,23 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Resolve current Chrome for Testing Stable version
+      - name: Resolve current Chromium snapshot revision
         id: chrome
         shell: pwsh
         run: |
-          $metadataUrl = 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
-          $metadata = Invoke-RestMethod -Uri $metadataUrl -TimeoutSec 60
-          $version = [string]$metadata.channels.Stable.version
-          if ([string]::IsNullOrWhiteSpace($version)) { throw 'Не удалось определить версию Chrome for Testing Stable.' }
+          # chromium-browser-snapshots — обычные сборки открытого Chromium, без
+          # баннера "Chrome for Testing" (он зашит только в официальные CfT-билды
+          # Google и не снимается после сборки).
+          $version = (Invoke-WebRequest -Uri 'https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/LAST_CHANGE' -TimeoutSec 60 -UseBasicParsing).Content.Trim()
+          if ([string]::IsNullOrWhiteSpace($version)) { throw 'Не удалось определить номер снапшота Chromium.' }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Chrome for Testing Stable: $version"
+          Write-Host "Chromium snapshot: $version"
 
-      - name: Cache Chrome for Testing archive
+      - name: Cache Chromium snapshot archive
         uses: actions/cache@v4
         with:
-          path: .cache/chrome-win64-${{ steps.chrome.outputs.version }}.zip
-          key: cft-chrome-win64-${{ steps.chrome.outputs.version }}
+          path: .cache/chrome-win-${{ steps.chrome.outputs.version }}.zip
+          key: chromium-snapshot-win-${{ steps.chrome.outputs.version }}
 
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1

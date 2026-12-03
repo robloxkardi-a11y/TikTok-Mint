@@ -1,0 +1,4 @@
+# Исключения для MINT AdBlock. Один домен на строку.
+# Поддомены домена также будут разрешены.
+# example.com
+# ABP domain exception: @@||example.com^
