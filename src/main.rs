@@ -420,11 +420,15 @@ const MINT_NEWTAB_HTML: &str = r#"<!doctype html><html lang="ru"><head><meta cha
 
 /// Правила DNR можно не пересобирать, если они новее списка и исключений и собраны этой версией.
 fn dnr_rules_up_to_date(list: &Path, allow: &Path, rules: &Path) -> bool {
-    let Ok(rules_meta) = fs::metadata(rules) else { return false };
+    let Ok(rules_meta) = fs::metadata(rules) else {
+        return false;
+    };
     if rules_meta.len() == 0 {
         return false;
     }
-    let Ok(rules_time) = rules_meta.modified() else { return false };
+    let Ok(rules_time) = rules_meta.modified() else {
+        return false;
+    };
     let stamp_ok = fs::read_to_string(rules.with_extension("version"))
         .map(|v| v.trim() == env!("CARGO_PKG_VERSION"))
         .unwrap_or(false);
@@ -948,7 +952,11 @@ fn main() {
     if cfg.ultra_low_ram {
         args.push("--enable-low-end-device-mode".into());
         args.push("--aggressive-cache-discard".into());
-        disabled_features.extend(["BackForwardCache", "Prerender2", "SpeculativeServiceWorkerWarmUp"]);
+        disabled_features.extend([
+            "BackForwardCache",
+            "Prerender2",
+            "SpeculativeServiceWorkerWarmUp",
+        ]);
     }
 
     // ============================================================================
@@ -1013,7 +1021,10 @@ fn main() {
         ]);
     }
 
-    args.push(format!("--disable-features={}", disabled_features.join(",")));
+    args.push(format!(
+        "--disable-features={}",
+        disabled_features.join(",")
+    ));
 
     let selective_dns = build_selective_dns_rules(&cfg.dns_server, &cfg.dns_only_sites);
     let mut proxy_guard = None;
@@ -1046,7 +1057,10 @@ fn main() {
             }
             Ok(Some(stats)) => {
                 compiled_dnr = true;
-                let _ = fs::write(rules_path.with_extension("version"), env!("CARGO_PKG_VERSION"));
+                let _ = fs::write(
+                    rules_path.with_extension("version"),
+                    env!("CARGO_PKG_VERSION"),
+                );
                 if mint_debug {
                     let _ = fs::write(exe_dir.join("mint-adblock.log"), format!(
                         "DNR compiled: blocked_domains={} allow_exceptions={} skipped_lines={} generated_rules={}\n",

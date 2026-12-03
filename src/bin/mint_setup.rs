@@ -1120,5 +1120,4 @@ mod tests {
         assert!("12345678".bytes().all(|byte| byte.is_ascii_digit()));
         assert!(!"../../bad".bytes().all(|byte| byte.is_ascii_digit()));
     }
-
 }

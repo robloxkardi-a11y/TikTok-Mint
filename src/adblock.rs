@@ -303,9 +303,7 @@ pub fn build_host_resolver_rules(
         }
         if !full {
             if let Ok(raw) = fs::read_to_string(list_path) {
-                for_each_list_domain(&raw, |d| {
-                    push_resolver_rule(&mut rules, &mut seen, d)
-                });
+                for_each_list_domain(&raw, |d| push_resolver_rule(&mut rules, &mut seen, d));
             }
         }
     }
@@ -564,7 +562,8 @@ fn handle_client(mut client: TcpStream, blocked: Arc<HashSet<String>>) {
         // Число одновременных туннелей ограничено, чтобы не плодить потоки без предела.
         if TUNNELS_ACTIVE.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_TUNNELS {
             TUNNELS_ACTIVE.fetch_sub(1, Ordering::AcqRel);
-            let _ = client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+            let _ =
+                client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
             return;
         }
         if let (Ok(mut c_read), Ok(mut u_write), Ok(mut u_read), Ok(mut c_write)) = (
