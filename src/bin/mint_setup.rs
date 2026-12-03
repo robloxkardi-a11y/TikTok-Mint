@@ -509,7 +509,7 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
 
             if let Some(expected) = total {
                 let percent = downloaded.saturating_mul(100) / expected;
-                if percent != last_pct && (percent % 5 == 0 || percent == 100) {
+                if percent != last_pct && (percent.is_multiple_of(5) || percent == 100) {
                     print!(
                         "\rСкачивание: {}% ({:.1} / {:.1} МБ)",
                         percent,

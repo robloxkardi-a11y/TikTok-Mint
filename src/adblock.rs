@@ -354,9 +354,7 @@ pub fn is_blocked_host(host: &str, blocked: &HashSet<String>) -> bool {
 
 fn parse_http_target(target: &str, headers: &[String]) -> Option<(String, String)> {
     let (authority, path) = if let Some(rest) = target.strip_prefix("http://") {
-        let boundary = rest
-            .find(|ch| ch == '/' || ch == '?' || ch == '#')
-            .unwrap_or(rest.len());
+        let boundary = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let authority = &rest[..boundary];
         let suffix = &rest[boundary..];
         let suffix = suffix.split('#').next().unwrap_or("");
@@ -395,7 +393,6 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, max_len: usize) -> io::Result<O
     let mut line = String::new();
     let mut limited = (&mut *reader).take((max_len + 1) as u64);
     let read = limited.read_line(&mut line)?;
-    drop(limited);
     if read == 0 {
         return Ok(None);
     }
@@ -451,7 +448,6 @@ fn copy_chunked_body<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) -> io
                 "Оборван HTTP chunk",
             ));
         }
-        drop(limited);
         let mut crlf = [0u8; 2];
         reader.read_exact(&mut crlf)?;
         if crlf != *b"\r\n" {
@@ -731,8 +727,7 @@ pub fn start_adblock_proxy(list_path: &Path) -> io::Result<(u16, thread::JoinHan
     }
 
     if started_workers == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Other,
+        return Err(io::Error::other(
             "Не удалось запустить рабочие потоки HTTP-прокси",
         ));
     }
@@ -861,7 +856,7 @@ pub fn compile_dnr_rules(
             && value.parse::<std::net::IpAddr>().is_err()
             && value
                 .split('.')
-                .last()
+                .next_back()
                 .map(|tld| tld.len() >= 2 && tld.bytes().any(|byte| byte.is_ascii_alphabetic()))
                 .unwrap_or(false)
             && value.split('.').all(|label| {
@@ -879,14 +874,10 @@ pub fn compile_dnr_rules(
         let mut value = line.trim();
         if value.starts_with("@@||") {
             value = &value[4..];
-        } else if let Some(rest) = value.strip_prefix("||") {
-            value = rest;
         } else {
-            return None;
+            value = value.strip_prefix("||")?;
         }
-        let end = value
-            .find(|c: char| matches!(c, '^' | '$' | '*' | '/' | '|'))
-            .unwrap_or(value.len());
+        let end = value.find(['^', '$', '*', '/', '|']).unwrap_or(value.len());
         let suffix = &value[end..];
         // Only a pure domain-anchor rule is safely representable by requestDomains.
         // Rules with $options, paths or wildcards are skipped instead of broadened.

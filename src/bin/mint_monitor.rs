@@ -84,7 +84,7 @@ fn normalized(value: &str) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let target_user_data = args.get(0).map(|s| normalized(s));
+    let target_user_data = args.first().map(|s| normalized(s));
     let output = args
         .get(1)
         .map(PathBuf::from)

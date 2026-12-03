@@ -25,6 +25,7 @@ fn validate_profile_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 fn write_atomically_if_missing(path: &Path, contents: &[u8]) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
@@ -106,6 +107,7 @@ fn write_atomically_if_missing(path: &Path, contents: &[u8]) -> Result<(), Strin
 
 /// Runs sequential, versioned profile migrations. Each migration receives its
 /// own marker so future releases can add v2/v3 steps without replaying v1.
+#[allow(dead_code)]
 pub fn migrate_profile_if_needed(
     user_data_dir: &Path,
     profile_name: &str,
@@ -281,6 +283,7 @@ pub fn create_backup(
 }
 
 /// Restores a snapshot transactionally; the current profile is kept as a safety copy.
+#[allow(dead_code)]
 pub fn restore_backup(
     backup_dir: &Path,
     user_data_dir: &Path,
