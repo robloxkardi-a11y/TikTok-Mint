@@ -1,4 +1,5 @@
 #[path = "../adblock.rs"]
+#[allow(dead_code)]
 mod adblock;
 
 use std::env;

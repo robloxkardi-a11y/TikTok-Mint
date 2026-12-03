@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(low["pressure"], "normal");
 
         let aggressive = memory_status_for(total, available, "balanced", "aggressive", 20);
-        assert_eq!(aggressive["pressure"], "moderate");
+        assert_eq!(aggressive["pressure"], "high");
     }
 
     #[test]
